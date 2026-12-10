@@ -1,0 +1,10 @@
+# Session Purge: permanently delete sessions instead of archiving them.
+# One row: the host plugin that provides the purge tool and command.
+- insert:
+    - id: session-purge
+      name: '@local/dsh-session-purge'
+      config:
+        includeSubagents: true
+        # Opt-in: detach live sessions from the host store (guarded internal
+        # seam) so they can be deleted instantly instead of being refused.
+        purgeLiveSessions: true

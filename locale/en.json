@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Session purge",
+    "description": "Permanently deletes sessions instead of archiving them. Use the sidebar session context menu (trash-icon Delete session, with a confirmation dialog), the purge_session tool (actions: list, purge), or the /purge-sessions command (list, <session-id>, all DELETE-ALL). Stored session logs are removed from disk and cannot be recovered. With purgeLiveSessions enabled (this bundle's default) live sessions are detached from the host store and deleted instantly; otherwise they are skipped. Bulk purge requires the DELETE-ALL confirmation token; subagent sessions are included unless includeSubagents is false."
+  }
+}
