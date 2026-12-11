@@ -23,6 +23,8 @@ window.__ModuleLoader__.load({
 
     /** Locale namespace owned by this bundle. */
     const NS = 'sessionPurge'
+    // Kept in sync with package.json by `npm run version:bump`.
+    const VERSION = '1.1.0'
 
     /** Visible strings, English and Italian. */
     const DICTS = {
@@ -34,6 +36,7 @@ window.__ModuleLoader__.load({
         'confirm.delete': 'Delete permanently',
         'confirm.deleting': 'Deleting…',
         'confirm.done': 'Session deleted.',
+        'confirm.refreshFailed': 'Session deleted, but the sidebar could not be updated: {error}',
         'confirm.failed': 'Not deleted: {error}',
         'confirm.close': 'Close',
       },
@@ -45,6 +48,7 @@ window.__ModuleLoader__.load({
         'confirm.delete': 'Elimina definitivamente',
         'confirm.deleting': 'Eliminazione…',
         'confirm.done': 'Sessione eliminata.',
+        'confirm.refreshFailed': 'Sessione eliminata, ma non è stato possibile aggiornare la sidebar: {error}',
         'confirm.failed': 'Non eliminata: {error}',
         'confirm.close': 'Chiudi',
       },
@@ -146,9 +150,17 @@ window.__ModuleLoader__.load({
             })
             const body = await response.json().catch(() => undefined)
             if (response.ok && body?.ok === true) {
+              // Declare sessions as a dependency and await the authoritative
+              // list pull. Optional access used to hide a missing service;
+              // fire-and-forget also left rejected refreshes unhandled.
+              try {
+                await ctx.sessions.refresh()
+              } catch (error) {
+                setFailure(String(error?.message ?? error))
+                setPhase('refresh-failed')
+                return
+              }
               setPhase('done')
-              // Drop the row from the sidebar lists; the host stream also refreshes on its own.
-              try { void ctx.sessions?.refresh?.() } catch { /* the list refreshes on its own */ }
               return
             }
             setFailure(body?.error ?? body?.result?.detail ?? `HTTP ${String(response.status)}`)
@@ -168,14 +180,16 @@ window.__ModuleLoader__.load({
           onClick: (event) => event.stopPropagation(),
         },
         h('div', { style: styles.title }, t('confirm.title')),
+        h('div', { style: { ...styles.body, marginTop: 4, fontSize: 11 } }, `Session Purge v${VERSION}`),
         phase === 'confirm' && h('p', { style: styles.body }, t('confirm.body', { title: state.title || state.sessionId })),
         phase === 'sending' && h('p', { style: styles.body }, t('confirm.deleting')),
         phase === 'done' && h('p', { style: { ...styles.body, color: 'var(--dsw-alias-state-success-primary)' } }, t('confirm.done')),
         phase === 'failed' && h('p', { style: { ...styles.body, color: 'var(--dsw-alias-state-error-primary)' } }, t('confirm.failed', { error: failure })),
+        phase === 'refresh-failed' && h('p', { style: styles.body }, t('confirm.refreshFailed', { error: failure })),
         h('div', { style: styles.actions },
         phase === 'confirm' && h('button', { type: 'button', style: styles.ghost, onClick: () => setRequest(null) }, t('confirm.cancel')),
         phase === 'confirm' && h('button', { type: 'button', style: styles.danger, onClick: () => { void startDelete() } }, t('confirm.delete')),
-        (phase === 'done' || phase === 'failed') && h('button', { type: 'button', style: styles.ghost, onClick: () => setRequest(null) }, t('confirm.close')),
+        (phase === 'done' || phase === 'failed' || phase === 'refresh-failed') && h('button', { type: 'button', style: styles.ghost, onClick: () => setRequest(null) }, t('confirm.close')),
         )))
       }
 
@@ -201,7 +215,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'contextMenus', 'locale'],
+      inject: ['slots', 'contextMenus', 'locale', 'sessions'],
       apply,
     }
   },

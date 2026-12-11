@@ -1,5 +1,7 @@
 # Session purge
 
+Current version: **1.1.0** (displayed in the delete dialog and command help).
+
 Permanently deletes sessions instead of archiving them. DSH can archive a
 session, but an archived log stays on disk forever; this plugin removes the
 stored session logs themselves.
@@ -59,6 +61,12 @@ opens a confirmation dialog; confirming removes the session's stored log and
 reports the outcome in the same dialog. The entry posts to the host's
 `POST /api/session-purge` route, owner-peer only.
 
+After a successful purge, the host emits the Session Controller's
+`api-session/removed` event to connected clients. The dialog also waits for
+`sessions.refresh()` to update the sidebar from the authoritative list;
+no browser reload is needed. A refresh error is reported separately from
+deletion, since the stored files have already been removed.
+
 Agent tool `purge_session`:
 
 - `{"action": "list"}` — every stored and live session with id, title, live
@@ -95,3 +103,22 @@ store instead of refusing it.
   delete); the SQLite persistence backend would need its own deletion seam.
 - A session created but never materialized has no file; it is reported as
   `skipped-no-artifact` until the host flushes it.
+
+## Versioning and development
+
+Each plugin update increments the minor version: **1.0 → 1.1 → 1.2**,
+stored in npm's three-part format (`1.1.0`, `1.2.0`, etc.). Run:
+
+```sh
+npm run version:bump
+npm test
+```
+
+The bump command updates `package.json`, the visible client version, and this
+README's current version together. Add release notes to `CHANGELOG.md` for
+each release. The host exports `version` directly from
+`package.json`. Versions change per release, never per restart or deletion.
+
+To load this update, reload/re-enable the plugin in DSH (or restart DSH),
+then reload the browser once to load the new client. Subsequent deletions
+update the sidebar without a manual page refresh.

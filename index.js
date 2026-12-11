@@ -39,9 +39,13 @@
 
 import { basename, dirname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { lstat, rm, rmdir } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 
 /** Cordis plugin identity. */
 export const name = 'session-purge'
+
+/** Release identity, shared with the package manager metadata. */
+export const version = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version
 
 /** Services this plugin cannot work without. */
 export const inject = ['tools', 'sessions', 'sessionPersistence']
@@ -287,6 +291,15 @@ async function purgeOne(ctx, id, signal, config) {
     await rmdir(dirname(dir))
   } catch {
     // Not empty or already gone: nothing to do.
+  }
+  // Detaching a live session emits removal BEFORE its log is deleted; cold
+  // sessions emit nothing at all. Publish the controller's existing remote
+  // event only after the disk operation succeeds, on every purge surface.
+  // UI notification failure must never turn a completed deletion into an error.
+  try {
+    ctx.emit('api-session/removed', id)
+  } catch {
+    // The Web UI also pulls the authoritative list after a successful POST.
   }
   return { ...info, status: 'deleted', detail: `removed '${dir}'` }
 }
@@ -577,7 +590,7 @@ function formatBytes(n) {
 /** Command usage text. */
 function usageText() {
   return [
-    'Session purge — permanently delete sessions (stored logs are removed from disk, not archived).',
+    `Session purge v${version} — permanently delete sessions (stored logs are removed from disk, not archived).`,
     'Usage:',
     '  /purge-sessions list                     list every session with id, title, and size',
     '  /purge-sessions <session-id> [...]       permanently delete the listed sessions',
@@ -642,8 +655,12 @@ async function handleCommand(ctx, config, invocation) {
 }
 
 /**
- * Register the purge tool and, when the command registry exists, the
- * `/purge-sessions` command. Both call the same Host operation functions.
+ * Register the purge tool, the `/purge-sessions` command, and the Web UI's
+ * delete-dialog route. The command and route registrations wait for their
+ * services through `ctx.inject`, so they load whenever those services become
+ * available — including after this plugin applied — and never load in
+ * compositions without them. All three call the same Host operation
+ * functions.
  * @param ctx - the plugin context.
  * @param config - the plugin row's config; `includeSubagents` defaults to true.
  */
@@ -693,25 +710,35 @@ export function apply(ctx, config) {
     },
   })
 
-  const commands = ctx.get('commands')
-  if (commands !== undefined) {
-    ctx.effect(() => commands.register({
+  // Command registration waits for the commands service through ctx.inject,
+  // mirroring how DSH's own host plugins take optional services: a one-shot
+  // ctx.get() here races the commands fiber on cold boot and silently drops
+  // /purge-sessions when the service is not provided yet.
+  ctx.inject(['commands'], (commandCtx) => {
+    commandCtx.effect(() => commandCtx.commands.register({
       definitionId: '@local/dsh-session-purge',
       name: 'purge-sessions',
       description: 'Permanently delete sessions: list them, purge by id, or purge all non-live sessions.',
       input: { hint: 'list | <session-id> [...] | all DELETE-ALL' },
       handler: invocation => handleCommand(ctx, { includeSubagents, purgeLiveSessions: purgeLive }, invocation),
     }), 'session-purge command')
-  }
+  })
 
   // The Web UI's session-menu delete entry posts here; route auth is required
   // by default and the handler additionally admits owner peers only.
-  const webServer = ctx.get('webServer')
-  if (webServer !== undefined) {
-    ctx.effect(() => webServer.register({
+  // Registration waits for the webServer service through ctx.inject — the
+  // pattern DSH's own host plugins (e.g. host-authentication-token) use for
+  // HTTP routes. A one-shot ctx.get() here raced the webserver fiber on cold
+  // boot: when the service was not provided yet, the route was silently
+  // skipped while the plugin still reported active, and every Web UI delete
+  // answered 404 until the next warm reload. The callback also re-runs if the
+  // web server is ever replaced, and never runs in compositions without one,
+  // where the tool and command suffice.
+  ctx.inject(['webServer'], (webCtx) => {
+    webCtx.effect(() => webCtx.webServer.register({
       kind: 'exact',
       path: PURGE_ROUTE,
       handler: (request, response, peer) => handlePurgeRequest(ctx, config, request, response, peer),
     }), 'session-purge web route')
-  }
+  })
 }
